@@ -1,0 +1,526 @@
+docker exec -it combitech-sql /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "YourStrongPassword123!" -C -d CarRental -W -s " | "
+SELECT Id, CAST(BookingNumber AS varchar(8)) AS BookingNo, CAST(CustomerPersonalNumber AS varchar(12)) AS PersonNo, CASE CarCategory WHEN 0 THEN 'SmallCar' WHEN 1 THEN 'Van' WHEN 2 THEN 'Minibus' END AS Category, CONVERT(varchar(19), BookingDate, 120) AS BookingDate, StartKilometers AS StartKm, EndKilometers AS EndKm, Price FROM Rentals;
+test ..\ConsoleApp1.Tests\ConsoleApp1.Tests.csproj
+
+Register
+
+User
+ ↓
+Console UI
+ ↓
+RegisterRental()
+ ↓
+RentalService.RegisterRental()
+ ↓
+validate input
+ ↓
+generate booking number
+ ↓
+create Rental
+ ↓
+IRentalRepository.Add()
+ ↓
+EfRentalRepository.Add()
+ ↓
+EF Core
+ ↓
+SQL Server / Docker
+
+Return
+User
+ ↓
+Console UI
+ ↓
+ReturnRental()
+ ↓
+RentalService.ReturnCar()
+ ↓
+IRentalRepository.GetByBookingNumber()
+ ↓
+EfRentalRepository
+ ↓
+EF Core → Database
+ ↓
+Rental returned to service
+ ↓
+validate
+ ↓
+calculate days
+ ↓
+calculate kilometers
+ ↓
+CarFactory
+ ↓
+SmallCar / Van / Minibus
+ ↓
+CalculatePrice()
+ ↓
+update Rental
+ ↓
+IRentalRepository.SaveChanges()
+ ↓
+EF Core
+ ↓
+Database
+
+
+User stories
+1
+Som uthyrare vill jag kunna registrera en ny biluthyrning med kundens personnummer, bilkategori och aktuell mätarställning, 
+så att uthyrningen sparas och får ett unikt bokningsnummer.
+2
+Som uthyrare vill jag kunna registrera att en bil har återlämnats genom 
+att ange bokningsnummer och aktuell mätarställning, så att systemet kan avsluta uthyrningen och beräkna korrekt pris.
+
+Business logic
+-------------------------
+RentalService
+Car
+Van
+Minibus
+SmallCar
+IRentalRepository
+
+Infrastructure
+-------------------------
+EfRentalRepository
+RentalDbContext
+EF Core
+SQL Server
+
+---------------------------------------------------------------------------------------------------------
+using Microsoft.EntityFrameworkCore;
+Console.WriteLine("Hello, World!");
+
+
+using var db = new RentalDbContext();
+
+IRentalRepository repository =
+    new EfRentalRepository(db);
+
+
+const decimal baseDailyRate = 500m;
+const decimal kmRate = 2m;
+
+
+
+var rentalService =
+    new RentalService(
+        repository,
+        baseDailyRate,
+        kmRate);
+
+
+bool running = true;
+
+
+while (running)
+{
+    Console.WriteLine("1. Register rental");
+    Console.WriteLine("2. Return car");
+    Console.WriteLine("3. Exit");
+
+    string? choice = Console.ReadLine();
+
+    switch (choice)
+    {
+        case "1":
+            RegisterRental(rentalService);
+            break;
+
+        case "2":
+            ReturnRental(rentalService);
+            break;
+
+        case "3":
+            running = false;
+            break;
+    }
+}
+
+
+static void ReturnRental(RentalService service)
+{
+    Console.Write("Booking number: ");
+    string bookingNumber =
+        Console.ReadLine()?.Trim().ToUpper() ?? "";
+
+    Console.Write("Current kilometers: ");
+
+    if (!int.TryParse(
+        Console.ReadLine(),
+        out int endKilometers))
+    {
+        Console.WriteLine(
+            "Invalid kilometer value.");
+        return;
+    }
+
+    try
+    {
+        decimal price =
+            service.ReturnCar(
+                bookingNumber,
+                endKilometers);
+
+        Console.WriteLine("Car returned!");
+        Console.WriteLine(
+            $"Price: {price:F2} SEK");
+    }
+    catch (ArgumentException ex)
+    {
+        Console.WriteLine(ex.Message);
+    }
+    catch (InvalidOperationException ex)
+    {
+        Console.WriteLine(ex.Message);
+    }
+}
+
+
+static void RegisterRental(RentalService service)
+{
+    Console.Write("Customer personal number: ");
+    string personalNumber = Console.ReadLine() ?? "";
+
+    Console.WriteLine("Choose car category:");
+    Console.WriteLine("1. Small car");
+    Console.WriteLine("2. Van");
+    Console.WriteLine("3. Minibus");
+
+    string? categoryChoice = Console.ReadLine();
+
+    CarCategory category;
+    switch (categoryChoice)
+    {
+        case "1":
+            category = CarCategory.SmallCar;
+            break;
+
+        case "2":
+            category = CarCategory.Van;
+            break;
+
+        case "3":
+            category = CarCategory.Minibus;
+            break;
+
+        default:
+            Console.WriteLine("Invalid category.");
+            return;
+    }
+
+    Console.Write("Current kilometers: ");
+
+    if (!int.TryParse(Console.ReadLine(), out int kilometers))
+    {
+        Console.WriteLine("Invalid kilometer value.");
+        return;
+    }
+
+    try
+    {
+        Rental rental =
+            service.RegisterRental(personalNumber, category, kilometers);
+
+        Console.WriteLine("Rental registered!");
+        Console.WriteLine($"Booking number: {rental.BookingNumber}");
+    }
+    catch (ArgumentException ex)
+    {
+        Console.WriteLine(ex.Message);
+    }
+}
+
+
+
+abstract class Car
+{
+    public abstract decimal CalculatePrice();
+
+    protected decimal BaseDailyRate { get; }
+    protected decimal KmRate { get; }
+
+    protected Car(decimal baseDailyRate, decimal kmRate)
+    {
+        BaseDailyRate = baseDailyRate;
+        KmRate = kmRate;
+    }
+}
+
+class Van : Car
+{
+    private int Days { get; }
+    private int Kilometers { get; }
+    public Van(decimal baseDailyRate, decimal kmRate, int days, int kilometers)
+        : base(baseDailyRate, kmRate)
+    {
+        Days = days;
+        Kilometers = kilometers;
+    }
+
+    public override decimal CalculatePrice()
+    {
+        return BaseDailyRate * Days * 1.2m
+             + KmRate * Kilometers;
+    }
+
+
+}
+
+
+class Minibuss : Car
+{
+    private int Days { get; }
+    private int Kilometers { get; }
+
+    public Minibuss(decimal baseDailyRate, decimal kmRate, int days, int kilometers)
+    : base(baseDailyRate, kmRate)
+    {
+        Days = days;
+        Kilometers = kilometers;
+    }
+    public override decimal CalculatePrice()
+    {
+        return BaseDailyRate * Days * 1.7m + (KmRate * Kilometers * 1.5m);
+    }
+}
+
+class Smabil : Car
+{
+    private int Days { get; }
+
+    public Smabil(decimal baseDailyRate, decimal kmRate, int days, int kilometers)
+    : base(baseDailyRate, kmRate)
+    {
+        Days = days;
+    }
+    public override decimal CalculatePrice()
+    {
+        return BaseDailyRate * Days;
+    }
+}
+
+static class CarFactory
+{
+    public static Car Create(
+        CarCategory category,
+        decimal baseDailyRate,
+        decimal kmRate,
+        int days,
+        int kilometers)
+    {
+        return category switch
+        {
+            CarCategory.SmallCar =>
+                new Smabil(
+                    baseDailyRate,
+                    kmRate,
+                    days,
+                    kilometers),
+
+            CarCategory.Van =>
+                new Van(
+                    baseDailyRate,
+                    kmRate,
+                    days,
+                    kilometers),
+
+            CarCategory.Minibus =>
+                new Minibuss(
+                    baseDailyRate,
+                    kmRate,
+                    days,
+                    kilometers),
+
+            _ => throw new InvalidOperationException(
+                "Unknown car category.")
+        };
+    }
+}
+
+public enum CarCategory
+{
+    SmallCar,
+    Van,
+    Minibus
+}
+
+public class Rental
+{
+    public int Id { get; set; }
+
+    public string BookingNumber { get; set; } = "";
+    public string CustomerPersonalNumber { get; set; } = "";
+    public CarCategory CarCategory { get; set; }
+
+    public DateTime BookingDate { get; set; }
+
+    public int StartKilometers { get; set; }
+    public DateTime? ReturnDate { get; set; }
+    public int? EndKilometers { get; set; }
+    public decimal? Price { get; set; }
+}
+
+//Interface
+public interface IRentalRepository
+{
+    bool BookingNumberExists(string bookingNumber);
+    Rental? GetByBookingNumber(string bookingNumber);
+    void Add(Rental rental);
+    void SaveChanges();
+}
+
+public class RentalService
+{
+
+    private readonly IRentalRepository _repository;
+    private readonly decimal _baseDailyRate;
+    private readonly decimal _kmRate;
+
+    public RentalService(
+        IRentalRepository repository,
+        decimal baseDailyRate,
+        decimal kmRate)
+    {
+        _repository = repository;
+        _baseDailyRate = baseDailyRate;
+        _kmRate = kmRate;
+    }
+
+    public Rental RegisterRental(
+        string personalNumber,
+        CarCategory category,
+        int startKilometers)
+    {
+        if (string.IsNullOrWhiteSpace(personalNumber))
+            throw new ArgumentException("Personal number cannot be empty.");
+
+        if (startKilometers < 0)
+            throw new ArgumentException("Kilometers cannot be negative.");
+
+        string bookingNumber;
+
+        do
+        {
+            bookingNumber = Guid.NewGuid()
+                .ToString("N")
+                .Substring(0, 8)
+                .ToUpper();
+        }
+        while (_repository.BookingNumberExists(bookingNumber));
+
+        var rental = new Rental
+        {
+            BookingNumber = bookingNumber,
+            CustomerPersonalNumber = personalNumber,
+            CarCategory = category,
+            BookingDate = DateTime.Now,
+            StartKilometers = startKilometers
+        };
+
+        _repository.Add(rental);
+
+        return rental;
+    }
+
+    public decimal ReturnCar(
+    string bookingNumber,
+    int endKilometers)
+    {
+        if (string.IsNullOrWhiteSpace(bookingNumber))
+            throw new ArgumentException("Booking number cannot be empty.");
+
+        Rental? rental =
+            _repository.GetByBookingNumber(bookingNumber);
+
+        if (rental == null)
+            throw new InvalidOperationException(
+                "Rental could not be found.");
+
+        if (rental.ReturnDate != null)
+            throw new InvalidOperationException(
+                "Car has already been returned.");
+
+        if (endKilometers < rental.StartKilometers)
+            throw new ArgumentException(
+                "End kilometers cannot be lower than start kilometers.");
+
+        DateTime returnDate = DateTime.Now;
+
+        int days = Math.Max(
+            1,
+            (int)Math.Ceiling(
+                (returnDate - rental.BookingDate).TotalDays));
+
+        int kilometersDriven = endKilometers - rental.StartKilometers;
+
+        Car car = CarFactory.Create(
+        rental.CarCategory,
+        _baseDailyRate,
+        _kmRate,
+        days,
+        kilometersDriven);
+
+        decimal price = car.CalculatePrice();
+
+        rental.ReturnDate = returnDate;
+        rental.EndKilometers = endKilometers;
+        rental.Price = price;
+
+        _repository.SaveChanges();
+
+        return price;
+
+
+    }
+}
+
+
+public class EfRentalRepository : IRentalRepository
+{
+    private readonly RentalDbContext _db;
+
+    public Rental? GetByBookingNumber(string bookingNumber)
+    {
+        return _db.Rentals
+            .FirstOrDefault(r => r.BookingNumber == bookingNumber);
+    }
+    public EfRentalRepository(RentalDbContext db)
+    {
+        _db = db;
+    }
+
+    public bool BookingNumberExists(string bookingNumber)
+    {
+        return _db.Rentals
+            .Any(r => r.BookingNumber == bookingNumber);
+    }
+
+    public void Add(Rental rental)
+    {
+        _db.Rentals.Add(rental);
+        _db.SaveChanges();
+    }
+
+    public void SaveChanges()
+    {
+        _db.SaveChanges();
+    }
+}
+
+public class RentalDbContext : DbContext
+{
+    public DbSet<Rental> Rentals { get; set; }
+
+    protected override void OnConfiguring(
+        DbContextOptionsBuilder optionsBuilder)
+    {
+        optionsBuilder.UseSqlServer(
+            "Server=localhost,1433;" +
+            "Database=CarRental;" +
+            "User Id=sa;" +
+            "Password=YourStrongPassword123!;" +
+            "TrustServerCertificate=True;");
+    }
+}
